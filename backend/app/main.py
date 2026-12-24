@@ -4,10 +4,12 @@ config/db/models/api/bot; this file just composes them.
 
 Run with: uvicorn app.main:app  (from the backend/ directory)
 """
+from urllib.parse import urlsplit
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .config import check_required_env
+from .config import check_required_env, SHOP_FRONTEND_URL
 from .db import init_db
 from .bot.setup import lifespan, router as webhook_router
 
@@ -24,18 +26,13 @@ from .api.orders import router as orders_router
 check_required_env()  # fail loudly at boot if a required env var is missing
 init_db()              # safe to run every boot — only creates what's missing
 
-app = FastAPI(lifespan=lifespan)
+_frontend = urlsplit(SHOP_FRONTEND_URL)
 
-@app.middleware("http")
-async def log_requests(request, call_next):
-    print(f"--> {request.method} {request.url.path}", flush=True)
-    response = await call_next(request)
-    print(f"<-- {response.status_code} {request.url.path}", flush=True)
-    return response
+app = FastAPI(lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[f"{_frontend.scheme}://{_frontend.netloc}"],
     allow_methods=["*"],
     allow_headers=["*"],
 )

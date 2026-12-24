@@ -238,21 +238,36 @@ def get_latest_pending_payment_order(customer_telegram_id: str):
     conn = get_connection()
     cur = conn.cursor()
     cur.execute(
-        "SELECT * FROM orders WHERE customer_telegram_id = %s AND status = %s ORDER BY id DESC LIMIT 1",
-        (customer_telegram_id, STATUS_PENDING_PAYMENT)
+        "SELECT * FROM orders WHERE customer_telegram_id = %s AND status = ANY(%s) ORDER BY id DESC LIMIT 1",
+        (customer_telegram_id, [STATUS_PENDING_PAYMENT, STATUS_REJECTED])
     )
     row = cur.fetchone()
     conn.close()
     return _deserialize_order(row) if row else None
 
 
+# new status -> statuses it may be reached from
+ALLOWED_FROM = {
+    STATUS_PENDING_CONFIRMATION: [STATUS_PENDING_PAYMENT, STATUS_REJECTED],
+    STATUS_CONFIRMED: [STATUS_PENDING_PAYMENT, STATUS_PENDING_CONFIRMATION, STATUS_REJECTED],
+    STATUS_REJECTED: [STATUS_PENDING_PAYMENT, STATUS_PENDING_CONFIRMATION],
+    STATUS_DELIVERED: [STATUS_CONFIRMED],
+}
+
+
 def set_order_status(order_id: int, status: str):
+    """Returns None if the order is missing or the change isn't allowed. The
+    check is in the UPDATE itself, so a double tap can't notify twice."""
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute("UPDATE orders SET status = %s WHERE id = %s", (status, order_id))
+    cur.execute(
+        "UPDATE orders SET status = %s WHERE id = %s AND status = ANY(%s)",
+        (status, order_id, ALLOWED_FROM.get(status, []))
+    )
+    changed = cur.rowcount
     conn.commit()
     conn.close()
-    return get_order(order_id)
+    return get_order(order_id) if changed else None
 
 
 # --- FAQ ---
