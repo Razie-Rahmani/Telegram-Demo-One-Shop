@@ -10,6 +10,7 @@ says which flow is in progress and what to do with the next message.
 """
 from io import BytesIO
 
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram import F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
@@ -168,7 +169,7 @@ async def handle_decision(callback: CallbackQuery):
 
     order = await update_order_status_and_notify(int(order_id), new_status)
     if order is None:
-        await callback.answer("Order not found.", show_alert=True)
+        await callback.answer("That change isn't allowed for this order.", show_alert=True)
         return
 
     await callback.message.answer(f"Order #{order_id} {new_status}.")
@@ -324,3 +325,21 @@ async def admin_text_input(message: Message, state: FSMContext):
 
     else:
         await state.clear()
+
+@dp.callback_query(F.data.startswith("pdel_") | F.data.startswith("pdelyes_"))
+async def admin_delete_product(callback: CallbackQuery):
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not authorized.", show_alert=True)
+        return
+
+    action, product_id = callback.data.split("_")
+    if action == "pdel":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Yes, delete", callback_data=f"pdelyes_{product_id}"),
+            InlineKeyboardButton(text="Keep it", callback_data="admin_products"),
+        ]])
+        await callback.message.answer("Delete this product permanently?", reply_markup=keyboard)
+    else:
+        db.delete_product(int(product_id))
+        await callback.message.answer("Product deleted.")
+    await callback.answer()

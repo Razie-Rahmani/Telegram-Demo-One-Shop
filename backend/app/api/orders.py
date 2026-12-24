@@ -1,26 +1,53 @@
 """Order REST endpoints — create, list, and change status."""
+import time
+
+from aiogram.utils.web_app import safe_parse_webapp_init_data
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..models import Order, StatusUpdate
 from ..deps import verify_admin_token
 from .. import db
+from ..config import BOT_TOKEN
 from ..bot.notifs import update_order_status_and_notify
 
 router = APIRouter()
 
 
+def _customer_id(init_data: str) -> str:
+    """Accept only data signed by Telegram for this bot, at most a day old."""
+    try:
+        data = safe_parse_webapp_init_data(BOT_TOKEN, init_data)
+    except ValueError:
+        data = None
+    if not data or not data.user or time.time() - data.auth_date.timestamp() > 86400:
+        raise HTTPException(status_code=401, detail="Open the shop from the bot again")
+    return str(data.user.id)
+
+
 @router.post("/orders/")
 def create_order(order: Order):
+    customer_id = _customer_id(order.init_data)
+    quantities: dict[int, int] = {}
+    for item in order.items:
+        quantities[item.id] = quantities.get(item.id, 0) + item.quantity
+
+    items, total = {}, 0
+    for product_id, quantity in quantities.items():
+        product = db.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=400, detail="A product is no longer available")
+        name = product["name"]
+        if name in items:
+            name = f"{name} (#{product_id})"
+        items[name] = quantity
+        total += product["price"] * quantity
+
     order_id = db.create_order(
-        order.customer_telegram_id, order.customer_name, order.address,
-        order.phone_number, order.postal_code, order.items, order.total_price
+        customer_id, order.customer_name, order.address,
+        order.phone_number, order.postal_code, items, total
     )
-    return {
-        "order_id": order_id,
-        "status": db.STATUS_PENDING_PAYMENT,
-        "items": order.items,
-        "total_price": order.total_price,
-    }
+    return {"order_id": order_id, "status": db.STATUS_PENDING_PAYMENT,
+            "items": items, "total_price": total}
 
 
 @router.get("/orders", dependencies=[Depends(verify_admin_token)])
@@ -32,5 +59,5 @@ def list_orders():
 async def update_status(order_id: int, update: StatusUpdate):
     order = await update_order_status_and_notify(order_id, update.status)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=409, detail="Order not found or change not allowed")
     return order

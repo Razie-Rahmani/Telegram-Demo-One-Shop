@@ -19,7 +19,7 @@ STATUS_MESSAGES = {
     db.STATUS_PENDING_PAYMENT: "Your order has been placed and is awaiting payment.",
     db.STATUS_PENDING_CONFIRMATION: "Your payment receipt was received and is being reviewed.",
     db.STATUS_CONFIRMED: "Your payment is confirmed! Your order is being prepared.",
-    db.STATUS_REJECTED: "Unfortunately your payment receipt could not be confirmed. Please contact us.",
+    db.STATUS_REJECTED: "Unfortunately your payment receipt could not be confirmed. Send a new receipt photo here, or contact us.",
     db.STATUS_DELIVERED: "Your order has been delivered. We hope you enjoy it!",
 }
 

@@ -9,6 +9,7 @@ from io import BytesIO
 
 from aiogram import F
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery
 
 from .. import db
@@ -26,6 +27,20 @@ async def start(message: Message):
 
     text = f"Welcome to {SHOP_NAME}! Open the shop to browse and order."
     await message.answer(text, reply_markup=customer_main_menu_keyboard())
+
+
+# Registered here (before admin.py's input handler) so they aren't read as input.
+@dp.message(Command("cancel"))
+async def cancel(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("Cancelled. Send /start for the menu.")
+
+
+@dp.message(Command("myorders"))
+async def my_orders(message: Message):
+    orders = db.list_customer_orders(str(message.from_user.id))
+    lines = [f"#{o['id']}: {o['total_price']:,} ({o['status'].replace('_', ' ')})" for o in orders]
+    await message.answer("\n".join(lines) or "You have no orders yet.")
 
 
 @dp.callback_query(F.data == "faq_menu")

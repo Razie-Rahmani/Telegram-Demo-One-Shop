@@ -324,3 +324,20 @@ def update_contact_info(content: str):
     conn.commit()
     conn.close()
     return get_contact_info()
+
+def delete_product(product_id: int) -> None:
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM products WHERE id = %s", (product_id,))
+    conn.commit()
+    conn.close()
+
+
+def list_customer_orders(customer_telegram_id: str, limit: int = 5):
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM orders WHERE customer_telegram_id = %s ORDER BY id DESC LIMIT %s",
+                (customer_telegram_id, limit))
+    rows = cur.fetchall()
+    conn.close()
+    return [_deserialize_order(r) for r in rows]

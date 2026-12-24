@@ -1,5 +1,11 @@
 const CONFIG = window.SHOP_CONFIG;
-let cart = [];
+function load(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+let cart = load("cart", []);
 
 /* ========================================
    Inline SVG icons (no emoji — accessible, theme-colored via currentColor)
@@ -12,7 +18,9 @@ const ICONS = {
     alert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`
 };
 
-const customerTelegramId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+const tg = window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
 
 const catalogSection = document.getElementById("catalog-section");
 const cartSection = document.getElementById("cart-section");
@@ -30,14 +38,15 @@ viewCartBtn.addEventListener("click", function () {
 function escapeHtml(value) {
     const div = document.createElement("div");
     div.textContent = String(value);
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function formatPrice(amount) {
-    return `${escapeHtml(amount)} ${CONFIG.currencyLabel}`;
+    return `${escapeHtml(Number(amount).toLocaleString("en-US"))} ${escapeHtml(CONFIG.currencyLabel)}`;
 }
 
 function updateCartBadge() {
+    save("cart", cart);
     const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
     if (totalItems > 0) {
         cartCountBadge.textContent = totalItems > 99 ? "99+" : totalItems;
@@ -67,7 +76,7 @@ async function placeOrder(orderData, placeOrderBtn) {
         });
 
         if (!response.ok) {
-            throw new Error(`Response status: ${response.status}`);
+            throw new Error(response.status === 401 ? "Please close the shop and open it again from the bot." : "Could not place order. Please try again.");
         }
 
         const result = await response.json();
@@ -93,7 +102,7 @@ async function placeOrder(orderData, placeOrderBtn) {
         console.error(error.message);
         placeOrderBtn.disabled = false;
         placeOrderBtn.innerHTML = originalContent;
-        cartSection.insertAdjacentHTML("afterbegin", `<p class="field-error-msg">Could not place order. Please try again.</p>`);
+        cartSection.insertAdjacentHTML("afterbegin", `<p class="field-error-msg">${escapeHtml(error.message)}</p>`);
     }
 }
 
@@ -129,7 +138,7 @@ async function getData() {
                 ? `<span class="product-description">${escapeHtml(item.description)}</span>`
                 : "";
             html += `
-                <div class="product-card">
+                <div class="product-card" data-category="${escapeHtml(item.category)}" data-search="${escapeHtml((item.name + " " + (item.description || "")).toLowerCase())}">
                     ${media}
                     <span class="product-name">${escapeHtml(item.name)}</span>
                     ${description}
@@ -138,7 +147,21 @@ async function getData() {
                 </div>`;
         }
 
-        catalogSection.innerHTML = html;
+        const categories = [...new Set(result.map(p => p.category))];
+        const chips = ["All", ...categories].map((c, i) =>
+            `<button type="button" class="chip${i ? "" : " active"}" data-value="${i ? escapeHtml(c) : ""}">${escapeHtml(c)}</button>`).join("");
+        catalogSection.innerHTML = `<div class="toolbar">
+                <input type="search" id="search" placeholder="Search products" aria-label="Search products">
+                <div class="chips">${chips}</div>
+            </div>${html}<p id="no-match" class="empty-state" hidden>Nothing matches.</p>`;
+        setupFilters();
+
+        // drop deleted products from a saved cart and refresh prices
+        cart = cart.flatMap(item => {
+            const p = result.find(x => x.id === item.id);
+            return p ? [{ ...item, name: p.name, price: p.price }] : [];
+        });
+        updateCartBadge();
 
         const buttons = document.querySelectorAll(".add-to-cart-btn");
         for (let button of buttons) {
@@ -154,6 +177,7 @@ async function getData() {
                 }
 
                 updateCartBadge();
+                tg?.HapticFeedback?.impactOccurred("light");
 
                 const originalLabel = button.textContent;
                 button.classList.add("just-added");
@@ -167,13 +191,11 @@ async function getData() {
 
     } catch (error) {
         console.error(error.message);
-        const detail = `${error.name}: ${error.message} | ${url}`;
         catalogSection.setAttribute("aria-busy", "false");
         catalogSection.innerHTML = `
             <div class="error-state">
                 ${ICONS.alert}
                 <p>Couldn't load products. Check your connection and try again.</p>
-                <p style="font-size:12px;opacity:.7;word-break:break-all;">${escapeHtml(detail)}</p>
                 <button type="button" id="retry-load-btn">Retry</button>
             </div>`;
         const retryBtn = document.getElementById("retry-load-btn");
@@ -191,6 +213,28 @@ async function getData() {
     }
 }
 getData();
+
+function setupFilters() {
+    const search = document.getElementById("search");
+    let category = "";
+    function apply() {
+        const query = search.value.trim().toLowerCase();
+        let shown = 0;
+        for (const card of catalogSection.querySelectorAll(".product-card")) {
+            card.hidden = (category !== "" && card.dataset.category !== category) || !card.dataset.search.includes(query);
+            if (!card.hidden) shown += 1;
+        }
+        document.getElementById("no-match").hidden = shown > 0;
+    }
+    search.addEventListener("input", apply);
+    for (const chip of catalogSection.querySelectorAll(".chip")) {
+        chip.addEventListener("click", () => {
+            category = chip.dataset.value;
+            catalogSection.querySelectorAll(".chip").forEach(c => c.classList.toggle("active", c === chip));
+            apply();
+        });
+    }
+}
 
 /* ========================================
    Cart rendering
@@ -212,7 +256,8 @@ function renderCart() {
             let html = `<button type="button" id="back-to-catalog-btn">${ICONS.backArrow} Back to shop</button>`;
             for (let item of cart) {
                 totalPrice += item.quantity * item.price;
-                html += `<div class="cart-item"><span class="cart-item-name">${escapeHtml(item.name)}</span><span class="cart-item-meta">${formatPrice(item.price)} × ${escapeHtml(item.quantity)}</span></div>`;
+                html += `<div class="cart-item"><div><span class="cart-item-name">${escapeHtml(item.name)}</span><br><span class="cart-item-meta">${formatPrice(item.price)}</span></div>
+                    <div class="qty"><button type="button" data-id="${item.id}" data-step="-1" aria-label="Less">−</button><span>${item.quantity}</span><button type="button" data-id="${item.id}" data-step="1" aria-label="More">+</button></div></div>`;
             }
 
             html += `<div id="total-price">Total: ${formatPrice(totalPrice)}</div>`;
@@ -226,6 +271,15 @@ function renderCart() {
                 </form>`;
 
             cartSection.innerHTML = html;
+
+            const details = load("details", {});
+            for (const input of cartSection.querySelectorAll("#checkout-form input")) {
+                input.value = details[input.id] || "";
+                input.addEventListener("input", () => {
+                    details[input.id] = input.value;
+                    save("details", details);
+                });
+            }
 
             const checkoutForm = document.getElementById("checkout-form");
             checkoutForm.addEventListener("submit", function (event) {
@@ -249,22 +303,29 @@ function renderCart() {
                 }
                 if (hasError) return;
 
-                const items = cart.reduce((acc, item) => {
-                    acc[item.name] = item.quantity;
-                    return acc;
-                }, {});
-
                 const orderData = {
-                    customer_telegram_id: String(customerTelegramId),
-                    customer_name: values.customer_name,
-                    address: values.address,
-                    postal_code: values.postal_code,
-                    phone_number: values.phone_number,
-                    items: items,
-                    total_price: totalPrice
+                    init_data: tg?.initData || "",
+                    ...values,
+                    items: cart.map(item => ({ id: item.id, quantity: item.quantity }))
                 };
 
                 placeOrder(orderData, document.getElementById("place-order-btn"));
+            });
+        }
+
+        for (const button of cartSection.querySelectorAll(".qty button")) {
+            button.addEventListener("click", () => {
+                const item = cart.find(i => i.id === Number(button.dataset.id));
+                item.quantity = Math.min(99, item.quantity + Number(button.dataset.step));
+                cart = cart.filter(i => i.quantity > 0);
+                // keep what the customer already typed
+                const typed = [...cartSection.querySelectorAll("input")].map(i => [i.id, i.value]);
+                updateCartBadge();
+                renderCart();
+                for (const [id, value] of typed) {
+                    const input = document.getElementById(id);
+                    if (input) input.value = value;
+                }
             });
         }
 
